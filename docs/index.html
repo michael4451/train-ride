@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1117">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Train Ride">
+<title>Train Ride</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ============ setup ============ -->
+<main id="setup" class="screen">
+  <header class="top">
+    <h1>Train Ride</h1>
+    <span id="offlineBadge" class="pill">…</span>
+  </header>
+
+  <section id="favSection" class="card" hidden>
+    <h2>Saved trips</h2>
+    <div id="favList" class="fav-list"></div>
+  </section>
+
+  <section class="card">
+    <h2>Where to?</h2>
+    <label class="field"><span>From</span><select id="fromSel"></select></label>
+    <button id="swapBtn" class="swap" type="button" aria-label="Swap from and to">⇅</button>
+    <label class="field"><span>To</span><select id="toSel"></select></label>
+    <details class="via">
+      <summary>Route via a station (optional)</summary>
+      <label class="field"><span>Via</span><select id="viaSel"></select></label>
+      <p class="hint">Only needed when you enter times by hand and the train takes a longer way than the shortest one.</p>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>Which train?</h2>
+    <div id="trainList" class="train-list"></div>
+    <div class="manual">
+      <label class="field small"><span>Departs</span><input id="depIn" type="time"></label>
+      <label class="field small"><span>Arrives</span><input id="arrIn" type="time"></label>
+    </div>
+    <p id="ttNote" class="hint"></p>
+  </section>
+
+  <section class="card summary" id="routeSummary"></section>
+
+  <div class="actions">
+    <button id="startBtn" class="primary" type="button">Start ride</button>
+    <button id="demoBtn" type="button">Demo</button>
+    <button id="favBtn" type="button">☆ Save</button>
+  </div>
+  <p class="foot">Works offline once opened. Track data © OpenStreetMap contributors · elevation: Copernicus DEM</p>
+</main>
+
+<!-- ============ ride ============ -->
+<main id="ride" class="screen" hidden>
+  <header class="top ride-top">
+    <div>
+      <div id="rideTitle" class="ride-title"></div>
+      <div id="rideSub" class="ride-sub"></div>
+    </div>
+    <button id="endBtn" class="ghost" type="button">End</button>
+  </header>
+  <div class="status-row">
+    <span id="gpsPill" class="pill">GPS …</span>
+    <span id="wakePill" class="pill"></span>
+    <span id="demoPill" class="pill warn" hidden></span>
+  </div>
+
+  <section class="card hero">
+    <div class="hero-row">
+      <div>
+        <div class="big"><span id="pctDist">0</span><small>%</small></div>
+        <div class="label">of the way</div>
+      </div>
+      <div class="right">
+        <div class="mid"><span id="kmDone">0</span> <small>/ <span id="kmTotal">0</span> km</small></div>
+        <div class="label"><span id="kmLeft">0</span> km to go</div>
+      </div>
+    </div>
+    <div class="bar"><div id="barDist" class="fill"></div><div id="barTicks"></div></div>
+    <div class="hero-row time-row">
+      <div><span id="pctTime">0</span>% of the time · <span id="elapsed">0</span> min in</div>
+      <div class="right"><span id="minLeft">–</span> min left</div>
+    </div>
+    <div class="bar thin"><div id="barTime" class="fill time"></div></div>
+    <div class="eta">Arrival <b id="eta">–</b> <span id="delay" class="delay"></span></div>
+  </section>
+
+  <section class="grid">
+    <div class="card stat">
+      <div class="label">Speed</div>
+      <div class="big2"><span id="speed">–</span><small> km/h</small></div>
+      <div class="sub">avg <span id="avgSpeed">–</span> · top <span id="maxSpeed">–</span></div>
+    </div>
+    <div class="card stat">
+      <div class="label">Next stop</div>
+      <div id="nextName" class="name">–</div>
+      <div class="sub"><span id="nextKm">–</span> · <span id="nextEta">–</span></div>
+    </div>
+    <div class="card stat">
+      <div class="label">Ground elevation</div>
+      <div class="big2"><span id="elevNow">–</span><small> m</small></div>
+      <div class="sub">↑<span id="climb">0</span> m ↓<span id="descent">0</span> m</div>
+    </div>
+    <div class="card stat">
+      <div class="label">Stations</div>
+      <div class="big2"><span id="stPassed">0</span><small> / <span id="stTotal">0</span></small></div>
+      <div class="sub"><span id="stopsLeft">–</span></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Ground elevation along the line</h2>
+    <svg id="elevChart" class="chart" viewBox="0 0 360 140" preserveAspectRatio="none"></svg>
+    <div class="chart-legend"><span id="elevMin"></span><span id="elevMax"></span></div>
+  </section>
+
+  <section class="card">
+    <h2>Map</h2>
+    <svg id="map" class="map"></svg>
+    <div class="sub center"><span id="crow">–</span> km straight line to <span id="crowTo"></span> · heading <span id="heading">–</span></div>
+  </section>
+
+  <section class="card">
+    <h2>Speed along the line</h2>
+    <svg id="speedChart" class="chart" viewBox="0 0 360 110" preserveAspectRatio="none"></svg>
+  </section>
+
+  <section class="card">
+    <h2>Stations</h2>
+    <ol id="stationList" class="stations"></ol>
+  </section>
+
+  <div id="demoCtl" class="demo-ctl" hidden>
+    <span>Demo speed</span>
+    <button type="button" data-rate="1">1×</button>
+    <button type="button" data-rate="10">10×</button>
+    <button type="button" data-rate="30">30×</button>
+    <button type="button" data-rate="90">90×</button>
+  </div>
+</main>
+
+<div id="loading" class="loading">Loading the rail network…</div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,52 @@
+# Train Ride
+
+A phone web app that shows how far along an Israel Railways trip you are: % of the distance and
+of the time, km done and left, speed (now / average / top), next stop with countdown, delay
+against the timetable, ground elevation profile, a map, a speed-along-the-line chart and the
+list of stations passed.
+
+It runs **fully offline**: the track network, stations, elevation and timetable are bundled in
+`docs/data/`, and position comes from the phone's GPS, which works without mobile data.
+Open it once with signal, add it to the home screen, and it works in airplane mode.
+
+## Use
+
+1. Open the site on the phone and tap **Share → Add to Home Screen** (iPhone) or
+   **⋮ → Install app** (Android).
+2. Pick **From** and **To**. Trains from the saved timetable are listed, so tap yours. Otherwise
+   type the times, or leave them empty.
+3. **Start ride**, allow location. Keep the app in front: phones stop giving GPS to web pages
+   when the screen is locked. The app asks the phone to keep the screen on.
+4. **Demo** replays the trip at up to 90× speed, so you can see it work at your desk.
+
+When GPS drops out (tunnels, middle of the carriage), the position keeps moving at the last speed
+and is shown in orange until a fix comes back. It never runs past the next stop.
+
+## Files
+
+| Path | What |
+|---|---|
+| `docs/` | The web app (served by GitHub Pages from `/docs`) |
+| `docs/data/network.json` | Track graph, stations, elevation grid (built) |
+| `docs/data/timetable.json` | Trains from the `rail_trips_*.json` files (built) |
+| `tools/build-data.mjs` | Rebuilds `docs/data/` from `rail_network.json`, `train_map.py` stations and `rail_trips_*.json` |
+| `tools/serve.mjs` | Local test server: `node tools/serve.mjs` → http://127.0.0.1:8766 |
+| `tools/make-icons.mjs` | Draws the app icons |
+
+## Updating the timetable
+
+Scrape more routes with `rail_trips_scraper.js` (instructions inside), save the JSON next to this
+README, then:
+
+```
+node tools/build-data.mjs
+```
+
+Then bump `VERSION` in `docs/sw.js` so phones fetch the new data (they pick it up the second
+time the app is opened with signal).
+
+## Data
+
+Track geometry and stations © OpenStreetMap contributors (ODbL). Elevation: Copernicus DEM
+(GLO-90) via the Open-Meteo elevation API. This is ground level, so it does not show tunnels
+or bridges. Timetable: rail.co.il, as scraped.
