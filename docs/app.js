@@ -697,6 +697,44 @@ async function requestWake() {
 function releaseWake() { wakeLock?.release().catch(() => {}); wakeLock = null; }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && RIDE) { requestWake(); tick(); } });
 
+// ------------------------------------------------------------------ internet signal
+// Browsers cannot read the phone's signal bars, so the level comes from how long a tiny
+// request to the site takes. It checks every 15 s, only while the app is on screen.
+const NET_LEVELS = [['No internet', 'bad'], ['Internet very weak', 'bad'], ['Internet weak', 'warn'], ['Internet good', 'ok'], ['Internet strong', 'ok']];
+const NET_EVERY = 15000, NET_TIMEOUT = 8000;
+let netTimer = null, netRun = 0;
+function showNet(level) {
+  const [text, cls] = NET_LEVELS[level];
+  document.querySelectorAll('.net').forEach(el => {
+    el.classList.remove('ok', 'warn', 'bad'); el.classList.add(cls);
+    el.setAttribute('aria-label', text);
+    el.querySelector('.net-text').textContent = text;
+    el.querySelectorAll('.bars i').forEach((b, i) => b.classList.toggle('on', i < level));
+  });
+}
+async function measureNet() {
+  if (!navigator.onLine) return 0;
+  const ctl = new AbortController(), kill = setTimeout(() => ctl.abort(), NET_TIMEOUT), t0 = performance.now();
+  try {
+    const r = await fetch('ping.txt?t=' + Date.now(), { cache: 'no-store', signal: ctl.signal });
+    if (!r.ok) return 0;
+    await r.text();
+    const ms = performance.now() - t0;
+    return ms < 300 ? 4 : ms < 800 ? 3 : ms < 2000 ? 2 : 1;
+  } catch { return 0; } finally { clearTimeout(kill); }
+}
+async function checkNet() {
+  clearTimeout(netTimer);
+  const run = ++netRun;            // a newer check replaces an older one still in flight
+  if (document.visibilityState !== 'visible') return;
+  const level = await measureNet();
+  if (run !== netRun) return;
+  showNet(level);
+  netTimer = setTimeout(checkNet, NET_EVERY);
+}
+for (const ev of ['online', 'offline']) window.addEventListener(ev, checkNet);
+document.addEventListener('visibilitychange', checkNet);
+
 // ------------------------------------------------------------------ app updates
 // A new version downloads in the background and never touches the open page. It is applied only
 // when the user taps the refresh button; the ride is saved first and resumes after the reload.
@@ -743,6 +781,7 @@ async function refreshApp() {
 
 // ------------------------------------------------------------------ boot
 async function boot() {
+  checkNet();
   document.querySelectorAll('.refresh').forEach(b => { b.onclick = refreshApp; });
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     let hadController = !!navigator.serviceWorker.controller;
