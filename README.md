@@ -30,6 +30,12 @@ speed (a 100 KB test once a minute, up to about 7 MB per hour) and GPS accuracy.
 ride against earlier ones, and lists stretches with weak or no internet. It only measures while the
 app is on screen. The log is kept on the phone only and can be deleted from the first screen.
 
+## Export
+
+**Export JSON** at the top of a ride saves everything recorded so far: stations with actual times,
+track points, speed, internet and GPS quality. After **End**, the last ride can still be exported from
+the first screen, and **Export all** there saves the connection log of every ride.
+
 ## Files
 
 | Path | What |

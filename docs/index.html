@@ -27,6 +27,13 @@
     </div>
   </header>
 
+  <section id="lastSection" class="card" hidden>
+    <h2>Last ride</h2>
+    <p id="lastInfo" class="conn-read"></p>
+    <button id="exportLast" class="ghost" type="button">Export JSON</button>
+    <button id="forgetLast" class="ghost" type="button">Delete</button>
+  </section>
+
   <section id="favSection" class="card" hidden>
     <h2>Saved trips</h2>
     <div id="favList" class="fav-list"></div>
@@ -59,6 +66,7 @@
   <section class="card" id="connSection" hidden>
     <h2>Connection on past rides</h2>
     <div id="connPast"></div>
+    <button id="exportLog" class="ghost" type="button">Export all (JSON)</button>
     <button id="connClear" class="ghost" type="button">Delete log</button>
   </section>
 
@@ -87,6 +95,7 @@
     <span id="gpsPill" class="pill">GPS …</span>
     <span id="wakePill" class="pill"></span>
     <span id="demoPill" class="pill warn" hidden></span>
+    <button id="exportNow" class="pill export" type="button">Export JSON</button>
   </div>
 
   <section class="card hero">
@@ -170,6 +179,7 @@
 
 <div id="loading" class="loading">Loading the rail network…</div>
 <script src="conn.js"></script>
+<script src="export.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

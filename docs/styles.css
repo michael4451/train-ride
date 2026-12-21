@@ -50,6 +50,8 @@ button:disabled { opacity: .45; }
 .bars i:nth-child(1) { height: 4px; } .bars i:nth-child(2) { height: 6px; }
 .bars i:nth-child(3) { height: 9px; } .bars i:nth-child(4) { height: 12px; }
 .bars i.on { background: currentColor; }
+button.pill.export { background: none; border: 1px solid var(--accent2); color: var(--accent2); font-size: 12px; padding: 6px 12px; margin: -3px 0; }
+p.conn-read { margin-top: 0; }
 .conn-read { font-size: 13px; line-height: 1.5; color: var(--dim); min-height: 3em; margin-bottom: 8px; }
 .conn-read b, .conn-next b { color: var(--text); }
 .conn-next { font-size: 13px; margin: 0 0 8px; color: var(--dim); }

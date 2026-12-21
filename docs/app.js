@@ -340,10 +340,10 @@ function startRide(demo, restore) {
 
 function endRide() {
   stopGps(); stopDemo(); clearInterval(RIDE?.timer);
-  if (RIDE && !RIDE.demo) saveConn(RIDE.conn);
+  if (RIDE && !RIDE.demo) { saveConn(RIDE.conn); keepLastRide(RIDE, ROUTE, true); }
   RIDE = null; clock.demo = false; localStorage.removeItem(LS_TRIP);
   releaseWake();
-  $('ride').hidden = true; $('setup').hidden = false;
+  $('ride').hidden = true; $('setup').hidden = false; window.scrollTo(0, 0);
   refreshSetup(false);
 }
 
@@ -492,7 +492,8 @@ function afterMove(t, gap) {
   }
   const last = RIDE.speedLog[RIDE.speedLog.length - 1];
   if (!RIDE.estimated && (!last || km - last[0] >= 0.25 || t - last[2] > 30000)) RIDE.speedLog.push([+km.toFixed(3), Math.round(RIDE.speed), t]);
-  if (!RIDE.estimated) RIDE.track.push([+km.toFixed(3), t]);
+  const seen = RIDE.track[RIDE.track.length - 1];
+  if (!RIDE.estimated && (!seen || t - seen[1] >= 5000)) RIDE.track.push([+km.toFixed(3), t, Math.round(RIDE.speed), RIDE.fix ? Math.round(RIDE.fix.accuracy) : null]);
   if (RIDE.track.length > 4000) RIDE.track.splice(0, RIDE.track.length - 4000);
 }
 
@@ -889,13 +890,16 @@ async function boot() {
   const [n, t] = await Promise.all([fetch('data/network.json').then(r => r.json()), fetch('data/timetable.json').then(r => r.json())]);
   NET = decodeNetwork(n); TT = t;
   initSetup();
-  $('connClear').onclick = clearConn;
+  $('connClear').onclick = clearConn; initExport();
   $('endBtn').onclick = () => { if (RIDE?.demo || confirm('End this ride?')) endRide(); };
   $('loading').hidden = true;
 
   // resume a ride that was running (page reloaded, phone killed the tab, …)
   const saved = JSON.parse(localStorage.getItem(LS_TRIP) || 'null');
-  if (saved && Date.now() - saved.savedAt >= 3 * 3600000) { saveConn(saved.conn); localStorage.removeItem(LS_TRIP); renderConnSetup(); }   // never ended
+  if (saved && Date.now() - saved.savedAt >= 3 * 3600000) {
+    saveConn(saved.conn);
+    if (saved.sids?.every(id => NET.byId.has(id))) keepLastRide(saved, buildRoute(saved.sids, saved.sched ? new Map(saved.sched) : null), saved.savedAt);
+    localStorage.removeItem(LS_TRIP); renderConnSetup(); }   // never ended
   if (saved && Date.now() - saved.savedAt < 3 * 3600000) {
     Object.assign(sel, saved.sel);
     $('fromSel').value = sel.from; $('toSel').value = sel.to; $('viaSel').value = sel.via ?? '';
