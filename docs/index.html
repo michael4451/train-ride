@@ -20,7 +20,10 @@
 <main id="setup" class="screen">
   <header class="top">
     <h1>Train Ride</h1>
-    <span id="offlineBadge" class="pill">…</span>
+    <div class="top-btns">
+      <span id="offlineBadge" class="pill">…</span>
+      <button class="ghost refresh" type="button" aria-label="Check for app updates">↻</button>
+    </div>
   </header>
 
   <section id="favSection" class="card" hidden>
@@ -67,7 +70,10 @@
       <div id="rideTitle" class="ride-title"></div>
       <div id="rideSub" class="ride-sub"></div>
     </div>
-    <button id="endBtn" class="ghost" type="button">End</button>
+    <div class="top-btns">
+      <button class="ghost refresh" type="button" aria-label="Check for app updates">↻</button>
+      <button id="endBtn" class="ghost" type="button">End</button>
+    </div>
   </header>
   <div class="status-row">
     <span id="gpsPill" class="pill">GPS …</span>

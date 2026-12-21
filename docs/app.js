@@ -310,7 +310,12 @@ function startRide(demo, restore) {
   };
   RIDE.depMs = sel.dep != null ? RIDE.dayBase + sel.dep * 60000 : null;
   RIDE.arrMs = sel.arr != null ? RIDE.dayBase + (sel.arr < (sel.dep ?? 0) ? sel.arr + 1440 : sel.arr) * 60000 : null;
-  RIDE.trainNo = t?.train.n ?? null;
+  if (!restore) {
+    RIDE.trainNo = t?.train.n ?? null;
+    // the ride keeps its own copy of the route, so an update with a new timetable cannot change it
+    RIDE.sids = ROUTE.sids;
+    RIDE.sched = t ? t.stops.map(s => [s[0], s[1]]) : null;
+  }
   clock.demo = demo; clock.rate = 10;
   if (demo) { clock.simBase = (RIDE.depMs ?? Date.now()) - 60000; clock.realBase = performance.now(); }
 
@@ -344,6 +349,8 @@ function persist() {
   const { timer, ...rest } = RIDE;
   localStorage.setItem(LS_TRIP, JSON.stringify({ ...rest, savedAt: Date.now() }));
 }
+
+window.addEventListener('pagehide', persist);
 
 // --------------------------- position handling
 function onFix(lat, lon, accuracy, gpsSpeed, t) {
@@ -690,9 +697,56 @@ async function requestWake() {
 function releaseWake() { wakeLock?.release().catch(() => {}); wakeLock = null; }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && RIDE) { requestWake(); tick(); } });
 
+// ------------------------------------------------------------------ app updates
+// A new version downloads in the background and never touches the open page. It is applied only
+// when the user taps the refresh button; the ride is saved first and resumes after the reload.
+let updateReady = false, updating = false, toastTimer = null;
+function toast(msg) {
+  let el = $('toast');
+  if (!el) { el = document.createElement('div'); el.id = 'toast'; el.className = 'toast'; el.setAttribute('role', 'status'); document.body.append(el); }
+  el.textContent = msg; el.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.hidden = true; }, 5000);
+}
+function markUpdateReady() {
+  updateReady = true;
+  document.querySelectorAll('.refresh').forEach(b => b.classList.add('ready'));
+}
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), ms))]);
+function whenInstalled(worker) {
+  return new Promise((ok, no) => {
+    const check = () => { if (worker.state === 'activated') ok(); else if (worker.state === 'redundant') no(new Error('install failed')); };
+    worker.addEventListener('statechange', check); check();
+  });
+}
+async function refreshApp() {
+  if (updating) return;
+  updating = true;
+  const apply = () => { persist(); location.reload(); };
+  try {
+    if (updateReady) return apply();
+    toast('Checking for updates…');
+    const reg = await navigator.serviceWorker?.getRegistration();
+    if (!reg) {                      // no offline copy: reload only if the site is reachable
+      const r = await withTimeout(fetch('index.html', { cache: 'no-store' }), 15000);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return apply();
+    }
+    await withTimeout(reg.update(), 15000);
+    const worker = reg.installing || reg.waiting;
+    if (worker) { toast('Downloading update…'); await withTimeout(whenInstalled(worker), 30000); return apply(); }
+    if (updateReady) return apply();
+    toast('You have the latest version');
+  } catch {
+    toast(RIDE ? 'No connection for updates. Your ride continues.' : 'Could not check for updates. Try again with better signal.');
+  } finally { updating = false; }
+}
+
 // ------------------------------------------------------------------ boot
 async function boot() {
+  document.querySelectorAll('.refresh').forEach(b => { b.onclick = refreshApp; });
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    let hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) markUpdateReady(); hadController = true; });
     navigator.serviceWorker.register('sw.js').then(reg => {
       const set = () => { $('offlineBadge').textContent = navigator.serviceWorker.controller ? 'Ready offline' : 'Saving for offline…'; $('offlineBadge').className = 'pill ' + (navigator.serviceWorker.controller ? 'ok' : 'warn'); };
       set(); navigator.serviceWorker.addEventListener('controllerchange', set);
@@ -711,6 +765,7 @@ async function boot() {
     Object.assign(sel, saved.sel);
     $('fromSel').value = sel.from; $('toSel').value = sel.to; $('viaSel').value = sel.via ?? '';
     rebuildRoute(); markTrains(); refreshSummary();
+    if (saved.sids?.every(id => NET.byId.has(id))) ROUTE = buildRoute(saved.sids, saved.sched ? new Map(saved.sched) : null) || ROUTE;
     if (ROUTE) startRide(false, saved);
   }
 }

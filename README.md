@@ -42,8 +42,9 @@ README, then:
 node tools/build-data.mjs
 ```
 
-Then bump `VERSION` in `docs/sw.js` so phones fetch the new data (they pick it up the second
-time the app is opened with signal).
+Then bump `VERSION` in `docs/sw.js` (needed for every change under `docs/`), commit and push.
+Phones download the new version in the background; the ↻ button gets a green dot, and tapping it
+applies the update. A running ride is saved first and carries on after the reload.
 
 ## Data
 
