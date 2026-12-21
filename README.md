@@ -19,8 +19,9 @@ Open it once with signal, add it to the home screen, and it works in airplane mo
    when the screen is locked. The app asks the phone to keep the screen on.
 4. **Demo** replays the trip at up to 90× speed, so you can see it work at your desk.
 
-When GPS drops out (tunnels, middle of the carriage), the position keeps moving at the last speed
-and is shown in orange until a fix comes back. It never runs past the next stop.
+When GPS is weak or gone, the position is estimated: last speed for a minute, then the timetable's
+pace, with a wait at each stop. Rough fixes (up to ±6 km) keep the estimate inside the area they
+cover. Estimated values are marked with `~` and the dot turns orange.
 
 ## Files
 

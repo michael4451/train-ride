@@ -305,9 +305,10 @@ function startRide(demo, restore) {
   if (sel.dep != null && minOfDay(now) + 180 < sel.dep && sel.dep > 1200) base -= 86400000;
   RIDE = restore || {
     sel: { ...sel }, demo, startedAt: now, dayBase: base,
-    km: null, kmAt: 0, lastFixAt: 0, fix: null, speed: 0, maxSpeed: 0, movingKmStart: null, movingAt: null,
+    km: null, goodKm: null, goodAt: null, roughAt: null, est: null, fix: null, speed: 0, maxSpeed: 0, movingKmStart: null, movingAt: null,
     climb: 0, descent: 0, elevRef: null, passed: {}, speedLog: [], track: [], estimated: false,
   };
+  if (restore && RIDE.goodAt === undefined && RIDE.km != null) { RIDE.goodKm = RIDE.km; RIDE.goodAt = RIDE.lastFixAt; }
   RIDE.depMs = sel.dep != null ? RIDE.dayBase + sel.dep * 60000 : null;
   RIDE.arrMs = sel.arr != null ? RIDE.dayBase + (sel.arr < (sel.dep ?? 0) ? sel.arr + 1440 : sel.arr) * 60000 : null;
   if (!restore) {
@@ -353,37 +354,120 @@ function persist() {
 window.addEventListener('pagehide', persist);
 
 // --------------------------- position handling
+const GOOD_ACC = 250;          // metres: a fix this good places the train directly
+const ROUGH_ACC = 6000;        // metres: a worse fix (cell towers, Wi-Fi) only says roughly where we are
+const onNow = t => RIDE.goodAt != null && t - RIDE.goodAt < 6000 + (clock.demo ? clock.rate * 1000 : 0);
+
 function onFix(lat, lon, accuracy, gpsSpeed, t) {
   if (!RIDE) return;
   RIDE.fix = { lat, lon, accuracy, t };
-  if (accuracy > 250) { updateGpsPill(); return; }
+  if (accuracy > GOOD_ACC) { if (accuracy <= ROUGH_ACC) onRoughFix(lat, lon, accuracy, t); updateGpsPill(); return; }
+  if (RIDE.goodAt != null && t < RIDE.goodAt) return;       // late, out-of-order fix
+  const prevKm = RIDE.goodKm, prevT = RIDE.goodAt;
   let pr;
-  if (RIDE.km == null) pr = projectOnRoute(ROUTE, lat, lon, 0, ROUTE.total);
+  if (prevKm == null) pr = projectOnRoute(ROUTE, lat, lon, 0, ROUTE.total);
   else {
-    const dt = Math.max(1, (t - RIDE.kmAt) / 1000);
-    pr = projectOnRoute(ROUTE, lat, lon, RIDE.km - 1.5, RIDE.km + Math.max(3, 0.075 * dt));   // 270 km/h ceiling
+    const dt = Math.max(1, (t - prevT) / 1000);
+    pr = projectOnRoute(ROUTE, lat, lon, prevKm - 1.5, prevKm + Math.max(3, 0.075 * dt));   // 270 km/h ceiling
     if (pr.dist > 0.5) { const g = projectOnRoute(ROUTE, lat, lon, 0, ROUTE.total); if (g.dist < pr.dist - 0.3) pr = g; }
   }
   RIDE.offRoute = pr.dist > Math.max(0.6, accuracy / 1000 * 2) ? pr.dist : 0;
   if (RIDE.offRoute) { updateGpsPill(); return; }
 
-  const prevKm = RIDE.km, prevT = RIDE.kmAt;
   let km = pr.km;
-  if (prevKm != null && km < prevKm && km > prevKm - 0.08) km = prevKm;    // GPS jitter, never go backwards a little
-  // speed: GPS Doppler speed when available, else along-track difference
+  if (prevKm != null && km < prevKm && km > prevKm - Math.max(0.08, accuracy / 1000)) km = prevKm;    // GPS jitter, never go backwards a little
+  // speed: GPS Doppler speed when available, else distance along the track over a baseline that is
+  // long enough for this accuracy (two ±100 m fixes one second apart say nothing about speed)
+  const doppler = gpsSpeed != null && !isNaN(gpsSpeed) && gpsSpeed >= 0;
   let v = null;
-  if (gpsSpeed != null && !isNaN(gpsSpeed) && gpsSpeed >= 0) v = gpsSpeed * 3.6;
-  else if (prevKm != null && t > prevT) v = Math.max(0, (km - prevKm) / ((t - prevT) / 3600000));
-  if (v != null) {
-    if (v > 330) v = RIDE.speed;   // nonsense jump
-    RIDE.speed = RIDE.speed ? RIDE.speed * 0.4 + v * 0.6 : v;
-    if (RIDE.speed > RIDE.maxSpeed && accuracy < 60) RIDE.maxSpeed = RIDE.speed;
+  if (doppler) v = gpsSpeed * 3.6;
+  else {
+    const a = RIDE.vRef;
+    if (!a || t - a[1] > 120000) RIDE.vRef = [km, t];
+    else if (t - a[1] >= Math.min(60, Math.max(3, accuracy / 3)) * 1000) {
+      v = Math.max(0, (km - a[0]) / ((t - a[1]) / 3600000)); RIDE.vRef = [km, t];
+    }
   }
-  RIDE.km = km; RIDE.kmAt = t; RIDE.lastFixAt = t; RIDE.estimated = false;
-  afterMove(t);
+  if (v != null && v <= 330) {
+    RIDE.speed = RIDE.speed ? RIDE.speed * 0.4 + v * 0.6 : v;
+    if (RIDE.speed > RIDE.maxSpeed && (doppler || accuracy < 60)) RIDE.maxSpeed = RIDE.speed;
+  }
+  RIDE.km = RIDE.goodKm = km; RIDE.goodAt = t; RIDE.estimated = false; RIDE.est = null;
+  afterMove(t, prevT == null || t - prevT > 60000);
 }
 
-function afterMove(t) {
+/** A rough fix never moves the marker by itself. It gives a stretch of track we must be on; the
+ *  estimate stays as it is inside that stretch and is pulled to its edge when it is outside. */
+function onRoughFix(lat, lon, accuracy, t) {
+  if (RIDE.goodAt != null && t - RIDE.goodAt < 20000) return;
+  const R = accuracy / 1000, pr = projectOnRoute(ROUTE, lat, lon, 0, ROUTE.total);
+  if (pr.dist > R * 1.5) { if (RIDE.km == null) RIDE.offRoute = pr.dist; return; }
+  RIDE.offRoute = 0;
+  const half = Math.sqrt(Math.max(R * R - pr.dist * pr.dist, 0.09 * R * R));
+  const lo = Math.max(0, pr.km - half), hi = Math.min(ROUTE.total, pr.km + half);
+  if (RIDE.goodKm == null && !RIDE.est) RIDE.est = { km: kmAtSched(t) ?? pr.km, t };
+  RIDE.roughAt = t;
+  advanceEstimate(t);
+  const e = RIDE.est, km = Math.max(RIDE.goodKm ?? 0, Math.min(hi, Math.max(lo, e.km)));
+  if (km !== e.km) { e.km = km; e.arr = e.left = null; e.moved = true; }
+  applyEstimate(t);
+}
+
+/** Moves the estimate forward to time t: last measured speed for the first minute, then the
+ *  timetable's pace, waiting at every stop until its scheduled time. */
+function advanceEstimate(t) {
+  if (!RIDE.est) RIDE.est = { km: RIDE.goodKm, t: RIDE.goodAt };
+  const e = RIDE.est, stops = ROUTE.stations.filter(s => s.stop);
+  const hasSched = stops.some(s => s.sched != null);
+  const known = Math.max(RIDE.goodAt ?? 0, RIDE.roughAt ?? 0);
+  const until = Math.min(t, known + (hasSched ? 45 : 10) * 60000);     // give up after a long silence
+  e.stale = t > until;
+  while (e.t < until) {
+    const h = Math.min(5000, until - e.t);
+    e.t += h; e.v = 0;
+    const fresh = RIDE.goodAt != null && e.t - RIDE.goodAt < 60000 && !e.moved && RIDE.speed >= 10;
+    const at = stops.find(s => Math.abs(s.km - e.km) <= 0.3 && s.sid !== e.left);
+    if (at) {
+      if (at.sid === RIDE.sel.to) { if (at.km - e.km < 0.05) continue; }      // arrived
+      else if (fresh && RIDE.speed >= 20 && !e.arr && e.km > at.km) e.left = at.sid;         // already pulling out
+      else if (e.km >= at.km - 0.05 || !fresh) {
+        if (e.arr == null) { const p = RIDE.passed[at.sid]; e.arr = p && !p.est && !p.unknown ? p.at : e.t; }
+        const sched = at.sched != null ? RIDE.dayBase + at.sched * 60000 : null;
+        if (sched == null && RIDE.speed < 10) continue;
+        if (e.t < Math.max(e.arr + 45000, sched ?? 0)) continue;
+        e.left = at.sid; e.arr = null; e.moved = true;
+      }
+    }
+    const next = stops.find(s => s.km > e.km + 0.05 && s.sid !== e.left);
+    if (!next) continue;
+    const prev = [...stops].reverse().find(s => s.km < next.km);
+    let v = RIDE.speed >= 10 ? RIDE.speed : 0;
+    if (!fresh && next.sched != null && prev?.sched != null)
+      v = Math.min(160, Math.max(20, (next.km - prev.km) / (Math.max(1, next.sched - prev.sched - 0.75) / 60)));
+    e.v = v; e.km += v * h / 3600000;
+    if (e.km >= next.km) { e.km = next.km; e.arr = e.t; }
+  }
+}
+function applyEstimate(t) { RIDE.km = RIDE.est.km; RIDE.estimated = true; afterMove(t); }
+
+/** keeps the marker moving when GPS is weak or gone */
+function deadReckon(t) {
+  if (onNow(t) || (RIDE.goodKm == null && !RIDE.est)) return;
+  advanceEstimate(t);
+  applyEstimate(t);
+}
+
+/** where the timetable says the train is at time t */
+function kmAtSched(t) {
+  const p = ROUTE.stations.filter(s => s.sched != null).map(s => [s.km, RIDE.dayBase + s.sched * 60000]);
+  if (p.length < 2) return null;
+  if (t <= p[0][1]) return p[0][0];
+  for (let i = 1; i < p.length; i++) if (t <= p[i][1]) return p[i - 1][0] + (p[i][0] - p[i - 1][0]) * (t - p[i - 1][1]) / Math.max(1, p[i][1] - p[i - 1][1]);
+  return p[p.length - 1][0];
+}
+
+/** gap: we did not see the train between the previous good fix and this one */
+function afterMove(t, gap) {
   const km = RIDE.km;
   // moving-average start point (first time we really move)
   if (RIDE.movingAt == null && RIDE.speed > 8) { RIDE.movingAt = t; RIDE.movingKmStart = km; }
@@ -393,27 +477,21 @@ function afterMove(t) {
     if (d >= 4) { RIDE.climb += d; RIDE.elevRef = h; } else if (d <= -4) { RIDE.descent -= d; RIDE.elevRef = h; } }
   // stations reached
   for (const s of ROUTE.stations) {
-    const p = RIDE.passed[s.sid];
-    if (!p && km >= s.km - 0.15) RIDE.passed[s.sid] = { at: t, dep: null, stopped: false };
+    let p = RIDE.passed[s.sid];
+    if (p?.est && km < s.km - 0.15) { delete RIDE.passed[s.sid]; p = null; }       // the estimate ran ahead
+    if (!p && km >= s.km - 0.15) {
+      const seen = !RIDE.estimated && !(gap && km > s.km + 0.3);
+      RIDE.passed[s.sid] = { at: t, dep: null, stopped: false, est: RIDE.estimated, unknown: !seen && !RIDE.estimated };
+      // first position of the ride is already past this station: we have no idea when that was
+      if (RIDE.speedLog.length === 0 && km > s.km + 0.3) Object.assign(RIDE.passed[s.sid], { est: RIDE.estimated, unknown: true });
+    }
     if (p && !p.dep && Math.abs(km - s.km) < 0.5 && RIDE.speed < 5) p.stopped = true;
     if (p && !p.dep && km > s.km + 0.3) p.dep = t;
   }
   const last = RIDE.speedLog[RIDE.speedLog.length - 1];
-  if (!last || km - last[0] >= 0.25 || t - last[2] > 30000) RIDE.speedLog.push([+km.toFixed(3), Math.round(RIDE.speed), t]);
+  if (!RIDE.estimated && (!last || km - last[0] >= 0.25 || t - last[2] > 30000)) RIDE.speedLog.push([+km.toFixed(3), Math.round(RIDE.speed), t]);
   if (!RIDE.estimated) RIDE.track.push([+km.toFixed(3), t]);
   if (RIDE.track.length > 4000) RIDE.track.splice(0, RIDE.track.length - 4000);
-}
-
-/** keeps moving the marker when GPS drops (tunnel, inside the car) */
-function deadReckon(t) {
-  if (RIDE.km == null || !RIDE.lastFixAt) return;
-  const age = (t - RIDE.lastFixAt) / 1000;
-  if (age < 6 || age > 600 || RIDE.speed < 10) { if (age > 600) RIDE.speed = 0; return; }
-  const next = ROUTE.stations.find(s => s.stop && s.km > RIDE.km + 0.05);
-  const cap = next ? next.km : ROUTE.total;
-  const km = Math.min(cap, RIDE.km + RIDE.speed * ((t - RIDE.kmAt) / 3600000));
-  RIDE.km = km; RIDE.kmAt = t; RIDE.estimated = true;
-  afterMove(t);
 }
 
 // scheduled time (ms) at a given km, interpolated between scheduled stops
@@ -438,7 +516,7 @@ function tick() {
   const km = RIDE.km ?? 0, total = ROUTE.total;
   const pct = Math.max(0, Math.min(100, km / total * 100));
   $('pctDist').textContent = pct < 10 ? pct.toFixed(1) : Math.floor(pct);
-  $('kmDone').textContent = km.toFixed(1); $('kmTotal').textContent = total.toFixed(1);
+  $('kmDone').textContent = (RIDE.estimated ? '~' : '') + km.toFixed(1); $('kmTotal').textContent = total.toFixed(1);
   $('kmLeft').textContent = (total - km).toFixed(1);
   $('barDist').style.width = pct + '%';
 
@@ -463,19 +541,19 @@ function tick() {
     const avg = (RIDE.km - RIDE.movingKmStart) / ((now - RIDE.movingAt) / 3600000);
     etaMs = now + (total - km) / avg * 3600000;
   }
-  if (RIDE.passed[RIDE.sel.to]) etaMs = RIDE.passed[RIDE.sel.to].at;
+  if (RIDE.passed[RIDE.sel.to] && !RIDE.passed[RIDE.sel.to].est) etaMs = RIDE.passed[RIDE.sel.to].at;
   $('eta').textContent = etaMs ? fmtHM(minOfDay(etaMs)) : '–';
   $('minLeft').textContent = etaMs ? Math.max(0, Math.round((etaMs - now) / 60000)) : '–';
   const d = $('delay');
   if (delayMin == null) { d.textContent = ''; d.className = 'delay'; }
   else {
     const r = Math.round(delayMin);
-    d.textContent = r >= 1 ? `+${r} min late` : r <= -1 ? `${-r} min early` : 'on time';
+    d.textContent = (RIDE.estimated ? '~ ' : '') + (r >= 1 ? `+${r} min late` : r <= -1 ? `${-r} min early` : 'on time');
     d.className = 'delay ' + (r >= 2 ? 'late' : r <= -1 ? 'early' : 'ontime');
   }
 
   // speed
-  $('speed').textContent = RIDE.km == null ? '–' : Math.round(RIDE.speed);
+  $('speed').textContent = RIDE.km == null ? '–' : RIDE.estimated ? (RIDE.est?.stale ? '–' : '~' + Math.round(RIDE.est?.v ?? 0)) : Math.round(RIDE.speed);
   $('maxSpeed').textContent = RIDE.maxSpeed ? Math.round(RIDE.maxSpeed) : '–';
   if (RIDE.movingAt && now > RIDE.movingAt + 30000) $('avgSpeed').textContent = Math.round((km - RIDE.movingKmStart) / ((now - RIDE.movingAt) / 3600000));
   else $('avgSpeed').textContent = '–';
@@ -505,7 +583,7 @@ function tick() {
   $('climb').textContent = Math.round(RIDE.climb); $('descent').textContent = Math.round(RIDE.descent);
 
   // crow-flies distance + heading
-  const here = RIDE.fix && !RIDE.estimated ? [RIDE.fix.lat, RIDE.fix.lon] : pointAt(ROUTE, km);
+  const here = RIDE.fix && RIDE.fix.accuracy <= GOOD_ACC && !RIDE.estimated ? [RIDE.fix.lat, RIDE.fix.lon] : pointAt(ROUTE, km);
   const dest = NET.byId.get(RIDE.sel.to);
   $('crow').textContent = fmtKm(distKm(here, [dest.lat, dest.lon]));
   $('heading').textContent = COMPASS[Math.round(bearingAt(ROUTE, km) / 45) % 8];
@@ -524,7 +602,10 @@ function updateGpsPill() {
   if (!f) { p.textContent = 'Waiting for GPS…'; p.className = 'pill warn'; return; }
   const age = Math.round((clock.now() - f.t) / 1000);
   if (RIDE.offRoute) { p.textContent = `Off the line (${RIDE.offRoute.toFixed(1)} km away)`; p.className = 'pill warn'; return; }
-  if (RIDE.estimated) { p.textContent = `No GPS ${age}s · estimating`; p.className = 'pill warn'; return; }
+  if (RIDE.estimated || f.accuracy > GOOD_ACC) {
+    const what = f.accuracy > GOOD_ACC && age < 30 ? `GPS weak ±${(f.accuracy / 1000).toFixed(1)} km` : `No GPS ${age < 90 ? age + 's' : Math.round(age / 60) + ' min'}`;
+    p.textContent = what + (!RIDE.estimated ? '' : RIDE.est?.stale ? ' · old position' : ' · estimating'); p.className = 'pill warn'; return;
+  }
   p.textContent = `GPS ±${Math.round(f.accuracy)} m${age > 3 ? ` · ${age}s ago` : ''}`;
   p.className = 'pill ' + (f.accuracy <= 50 && age < 15 ? 'ok' : 'warn');
 }
@@ -602,7 +683,7 @@ function drawLive() {
   const me = $('mapMe'); me.setAttribute('cx', lo * KX); me.setAttribute('cy', -la * KY);
   me.setAttribute('fill', RIDE.km == null ? '#8b949e' : RIDE.estimated ? '#d29922' : '#3fb950');
   const acc = $('mapAcc');
-  if (RIDE.fix && !RIDE.estimated) { acc.setAttribute('cx', RIDE.fix.lon * KX); acc.setAttribute('cy', -RIDE.fix.lat * KY); acc.setAttribute('r', Math.min(2, RIDE.fix.accuracy / 1000)); }
+  if (RIDE.fix && clock.now() - RIDE.fix.t < 30000 && RIDE.fix.accuracy <= ROUGH_ACC) { acc.setAttribute('cx', RIDE.fix.lon * KX); acc.setAttribute('cy', -RIDE.fix.lat * KY); acc.setAttribute('r', RIDE.fix.accuracy / 1000); }
   else acc.setAttribute('r', 0);
   document.querySelectorAll('#map .mst').forEach(c => { if (RIDE.passed[c.dataset.sid]) c.setAttribute('fill', '#3fb950'); });
   // speed chart
@@ -610,9 +691,10 @@ function drawLive() {
   const vmax = Math.max(80, ...log.map(p => p[1])) * 1.1;
   const sx = k => k / ROUTE.total * W, sy = v => H - 4 - v / vmax * (H - 18);
   const grid = [50, 100, 150, 200].filter(v => v < vmax).map(v => `<line x1="0" x2="${W}" y1="${sy(v)}" y2="${sy(v)}" stroke="#21262d" vector-effect="non-scaling-stroke"/><text x="2" y="${sy(v) - 2}" font-size="9" fill="#6e7681">${v}</text>`).join('');
-  const line = log.map(p => `${sx(p[0]).toFixed(1)},${sy(p[1]).toFixed(1)}`).join(' ');
+  const runs = [];                 // a stretch without GPS leaves a gap instead of an invented line
+  log.forEach((p, i) => { if (!i || p[0] - log[i - 1][0] > 2.5) runs.push(''); runs[runs.length - 1] += `${sx(p[0]).toFixed(1)},${sy(p[1]).toFixed(1)} `; });
   $('speedChart').innerHTML = grid + ROUTE.stations.filter(s => s.stop).map(s => `<line x1="${sx(s.km)}" x2="${sx(s.km)}" y1="0" y2="${H}" stroke="#30363d" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/>`).join('') +
-    (log.length > 1 ? `<polyline points="${line}" fill="none" stroke="#3fb950" stroke-width="2" vector-effect="non-scaling-stroke"/>` : `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" font-size="11" fill="#6e7681">fills in as you ride</text>`);
+    (log.length > 1 ? runs.map(r => `<polyline points="${r}" fill="none" stroke="#3fb950" stroke-width="2" vector-effect="non-scaling-stroke"/>`).join('') : `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" font-size="11" fill="#6e7681">fills in as you ride</text>`);
 }
 
 function renderStations(full) {
@@ -627,8 +709,8 @@ function renderStations(full) {
     else if (!s.stop) right += '';
     if (p) {
       const act = minOfDay(p.at);
-      let note = `${s.stop || p.stopped ? '' : 'passed '}${fmtHM(act)}`;
-      if (s.sched != null) { const d = Math.round(act - s.sched); note += d >= 1 ? ` (+${d})` : d <= -1 ? ` (${d})` : ''; }
+      let note = p.unknown ? 'passed' : `${s.stop || p.stopped ? '' : 'passed '}${p.est ? '~' : ''}${fmtHM(act)}`;
+      if (s.sched != null && !p.est && !p.unknown) { const d = Math.round(act - s.sched); note += d >= 1 ? ` (+${d})` : d <= -1 ? ` (${d})` : ''; }
       right += `<small>${note}</small>`;
     } else if (!s.stop) right += `<small>${fmtKm(s.km)} km</small>`;
     return `<li class="${cls}"><span class="dot"></span><span>${esc(s.en)}<div class="st-he">${esc(s.he)}${s.stop ? '' : ' · no stop'}</div></span><span class="st-t">${right}</span></li>`;
@@ -691,10 +773,11 @@ async function requestWake() {
   try {
     wakeLock = await navigator.wakeLock.request('screen');
     p.textContent = 'Screen stays on'; p.className = 'pill ok';
-    wakeLock.addEventListener('release', () => { if (RIDE) { p.textContent = 'Screen may sleep'; p.className = 'pill warn'; } });
+    wakeLock.addEventListener('release', () => { wakeLock = null; if (RIDE) { p.textContent = 'Screen may sleep'; p.className = 'pill warn'; } });
   } catch { p.textContent = 'Screen may sleep'; p.className = 'pill warn'; }
 }
 function releaseWake() { wakeLock?.release().catch(() => {}); wakeLock = null; }
+document.addEventListener('click', () => { if (RIDE && !wakeLock && 'wakeLock' in navigator) requestWake(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && RIDE) { requestWake(); tick(); } });
 
 // ------------------------------------------------------------------ internet signal
