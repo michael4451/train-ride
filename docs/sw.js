@@ -1,8 +1,8 @@
 // Offline cache: everything the app needs is stored on the phone on first visit.
 // Bump VERSION on every release: that is what makes phones download the new copy.
 // A release is stored all-or-nothing, so a dropped connection never leaves mixed versions.
-const VERSION = 'trainride-v4';
-const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest',
+const VERSION = 'trainride-v5';
+const FILES = ['./', 'index.html', 'styles.css', 'conn.js', 'app.js', 'manifest.webmanifest',
   'data/network.json', 'data/timetable.json', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {

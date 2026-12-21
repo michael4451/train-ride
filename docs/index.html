@@ -56,6 +56,12 @@
 
   <section class="card summary" id="routeSummary"></section>
 
+  <section class="card" id="connSection" hidden>
+    <h2>Connection on past rides</h2>
+    <div id="connPast"></div>
+    <button id="connClear" class="ghost" type="button">Delete log</button>
+  </section>
+
   <div class="actions">
     <button id="startBtn" class="primary" type="button">Start ride</button>
     <button id="demoBtn" type="button">Demo</button>
@@ -144,6 +150,11 @@
   </section>
 
   <section class="card">
+    <h2>Connection along the line</h2>
+    <div id="connLive"></div>
+  </section>
+
+  <section class="card">
     <h2>Stations</h2>
     <ol id="stationList" class="stations"></ol>
   </section>
@@ -158,6 +169,7 @@
 </main>
 
 <div id="loading" class="loading">Loading the rail network…</div>
+<script src="conn.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

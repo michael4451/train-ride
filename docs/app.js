@@ -253,6 +253,7 @@ function rebuildRoute() {
 }
 
 function refreshSummary() {
+  renderConnSetup();
   const el = $('routeSummary');
   $('startBtn').disabled = $('demoBtn').disabled = !ROUTE;
   if (!ROUTE) { el.innerHTML = sel.from === sel.to ? '' : 'No track connection found between these stations.'; return; }
@@ -339,6 +340,7 @@ function startRide(demo, restore) {
 
 function endRide() {
   stopGps(); stopDemo(); clearInterval(RIDE?.timer);
+  if (RIDE && !RIDE.demo) saveConn(RIDE.conn);
   RIDE = null; clock.demo = false; localStorage.removeItem(LS_TRIP);
   releaseWake();
   $('ride').hidden = true; $('setup').hidden = false;
@@ -590,6 +592,7 @@ function tick() {
 
   updateGpsPill();
   drawLive();
+  drawConnLive();
   renderStations(false);
   if (Math.floor(now / 5000) !== RIDE._p) { RIDE._p = Math.floor(now / 5000); persist(); }
 }
@@ -782,7 +785,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 // ------------------------------------------------------------------ internet signal
 // Browsers cannot read the phone's signal bars, so the level comes from how long a tiny
-// request to the site takes. It checks every 15 s, only while the app is on screen.
+// request to the site takes. It checks every 15 s (10 s during a ride), only while the app is on screen.
 const NET_LEVELS = [['No internet', 'bad'], ['Internet very weak', 'bad'], ['Internet weak', 'warn'], ['Internet good', 'ok'], ['Internet strong', 'ok']];
 const NET_EVERY = 15000, NET_TIMEOUT = 8000;
 let netTimer = null, netRun = 0;
@@ -795,25 +798,33 @@ function showNet(level) {
     el.querySelectorAll('.bars i').forEach((b, i) => b.classList.toggle('on', i < level));
   });
 }
+const netLevel = ms => ms < 0 ? 0 : ms < 300 ? 4 : ms < 800 ? 3 : ms < 2000 ? 2 : 1;
+/** response time in ms, or -1 when there is no answer */
 async function measureNet() {
-  if (!navigator.onLine) return 0;
+  if (!navigator.onLine) return -1;
   const ctl = new AbortController(), kill = setTimeout(() => ctl.abort(), NET_TIMEOUT), t0 = performance.now();
   try {
     const r = await fetch('ping.txt?t=' + Date.now(), { cache: 'no-store', signal: ctl.signal });
-    if (!r.ok) return 0;
+    if (!r.ok) return -1;
     await r.text();
-    const ms = performance.now() - t0;
-    return ms < 300 ? 4 : ms < 800 ? 3 : ms < 2000 ? 2 : 1;
-  } catch { return 0; } finally { clearTimeout(kill); }
+    return performance.now() - t0;
+  } catch { return -1; } finally { clearTimeout(kill); }
 }
 async function checkNet() {
   clearTimeout(netTimer);
   const run = ++netRun;            // a newer check replaces an older one still in flight
   if (document.visibilityState !== 'visible') return;
-  const level = await measureNet();
+  const ms = await measureNet();
   if (run !== netRun) return;
-  showNet(level);
-  netTimer = setTimeout(checkNet, NET_EVERY);
+  showNet(netLevel(ms));
+  const sample = recordConn(ms);
+  if (sample && ms >= 0 && Date.now() - speedAt >= SPEED_EVERY) {
+    speedAt = Date.now();
+    const mbps = await measureSpeed();
+    sample.mbps = mbps;
+    if (run !== netRun) return;
+  }
+  netTimer = setTimeout(checkNet, RIDE && !RIDE.demo ? 10000 : NET_EVERY);
 }
 for (const ev of ['online', 'offline']) window.addEventListener(ev, checkNet);
 document.addEventListener('visibilitychange', checkNet);
@@ -878,11 +889,13 @@ async function boot() {
   const [n, t] = await Promise.all([fetch('data/network.json').then(r => r.json()), fetch('data/timetable.json').then(r => r.json())]);
   NET = decodeNetwork(n); TT = t;
   initSetup();
+  $('connClear').onclick = clearConn;
   $('endBtn').onclick = () => { if (RIDE?.demo || confirm('End this ride?')) endRide(); };
   $('loading').hidden = true;
 
   // resume a ride that was running (page reloaded, phone killed the tab, …)
   const saved = JSON.parse(localStorage.getItem(LS_TRIP) || 'null');
+  if (saved && Date.now() - saved.savedAt >= 3 * 3600000) { saveConn(saved.conn); localStorage.removeItem(LS_TRIP); renderConnSetup(); }   // never ended
   if (saved && Date.now() - saved.savedAt < 3 * 3600000) {
     Object.assign(sel, saved.sel);
     $('fromSel').value = sel.from; $('toSel').value = sel.to; $('viaSel').value = sel.via ?? '';

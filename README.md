@@ -23,6 +23,13 @@ When GPS is weak or gone, the position is estimated: last speed for a minute, th
 pace, with a wait at each stop. Rough fixes (up to ±6 km) keep the estimate inside the area they
 cover. Estimated values are marked with `~` and the dot turns orange.
 
+## Connection log
+
+During a ride the app logs, by position on the line: internet response time (every 10 s), download
+speed (a 100 KB test once a minute, up to about 7 MB per hour) and GPS accuracy. The chart shows this
+ride against earlier ones, and lists stretches with weak or no internet. It only measures while the
+app is on screen. The log is kept on the phone only and can be deleted from the first screen.
+
 ## Files
 
 | Path | What |
